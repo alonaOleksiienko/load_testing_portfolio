@@ -1,0 +1,45 @@
+name: Performance Tests (k6)
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build app
+        run: docker compose up -d --build app
+
+      - name: Wait for app
+        run: |
+          set -eux
+          for i in $(seq 1 30); do
+            if curl -sSf http://localhost:3000/health >/dev/null; then
+              echo "App is ready ✅"
+              exit 0
+            fi
+            echo "Waiting for app... ($i)"
+            sleep 2
+          done
+          echo "App did not start ❌"
+          docker compose logs app --tail=200 || true
+          exit 1
+
+      - name: Run k6 load test
+        run: |
+          set -eux
+          docker compose run --rm -e BASE_URL=http://app:3000 k6 run /perf/loadtest.js
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=300 || true
+
+      - name: Cleanup
+        if: always()
+        run: docker compose down -v || true
